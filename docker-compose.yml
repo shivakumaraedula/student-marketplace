@@ -1,0 +1,96 @@
+version: "3.9"
+
+networks:
+  campusmarket-net:
+    driver: bridge
+
+volumes:
+  mysql-data:
+  uploads-data:
+
+services:
+  # ─────────────────────────────────────────────
+  # MySQL 8 Database
+  # ─────────────────────────────────────────────
+  mysql:
+    image: mysql:8.0
+    container_name: campusmarket-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-campusmarket}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-rootpassword}
+      MYSQL_USER: ${MYSQL_USER:-campususer}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-campuspassword}
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+    networks:
+      - campusmarket-net
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "mysqladmin",
+          "ping",
+          "-h",
+          "localhost",
+          "-u",
+          "root",
+          "--password=${MYSQL_ROOT_PASSWORD:-rootpassword}"
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+
+  # ─────────────────────────────────────────────
+  # Spring Boot Backend
+  # ─────────────────────────────────────────────
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: campusmarket-backend
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      # Activate the Docker Spring profile (uses MySQL instead of H2)
+      SPRING_PROFILES_ACTIVE: docker
+
+      # Database — points to the mysql service by container name
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/${MYSQL_DATABASE:-campusmarket}?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Kolkata
+      SPRING_DATASOURCE_USERNAME: ${MYSQL_USER:-campususer}
+      SPRING_DATASOURCE_PASSWORD: ${MYSQL_PASSWORD:-campuspassword}
+      SPRING_JPA_HIBERNATE_DDL_AUTO: ${DDL_AUTO:-update}
+
+      # JWT
+      JWT_SECRET: ${JWT_SECRET:-UniMarketSecretKey2024VeryLongSecretKeyForJWTSigningHS256}
+      JWT_EXPIRATION: ${JWT_EXPIRATION:-86400000}
+
+      # File uploads
+      UPLOAD_DIR: /app/uploads
+    volumes:
+      - uploads-data:/app/uploads
+    depends_on:
+      mysql:
+        condition: service_healthy
+    networks:
+      - campusmarket-net
+
+  # ─────────────────────────────────────────────
+  # React (Vite) Frontend — served by Nginx
+  # ─────────────────────────────────────────────
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: campusmarket-frontend
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+    networks:
+      - campusmarket-net
